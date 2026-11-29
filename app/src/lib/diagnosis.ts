@@ -4,9 +4,11 @@ export type FutureVolume = {
   footprint: [number, number][]; // [経度, 緯度]
   baseHeight: number; // 建物の底の楕円体高（m）
   nowHeight: number; // 今の高さ（m）
-  maxHeight: number; // 建ててよい最大の高さ（m）。容積率・用途地域・高度地区の最高限度から
+  maxHeight: number; // 建ててよい最大の高さ（m）。容積率（前面道路の幅による制限を含む）・用途地域・高度地区の最高限度・日影規制から
   kind?: number; // 高度地区の種類（1〜3）。北側からの斜線で、形を切るのに使う。0 は不明・指定なし
   effHeight?: number; // 斜線で切ったあとの、いちばん高い所（m）
+  setback?: number; // 北側斜線を測る基準の線が、建物の北の端からどれだけ北にあるか（m）
+  road?: [number, number, number, number] | null; // 北側の道路の斜線：[道路の幅, 道路の境界まで, 傾き, 適用距離]
   reason: string; // 最大の高さが何で決まったか
   distance: number; // 家からの距離（m）
   bearing: number; // 家から見た方位（度、北=0）

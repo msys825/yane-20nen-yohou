@@ -1,7 +1,8 @@
 // 高度地区の斜線：北側の境界から、斜めに高さをおさえるルール（tools/zoning.py と同じ決まり）
 // 種類（第1種〜第3種）は、PLATEAU の建物の属性「高度地区」から。0 は不明・指定なし（制限なし）
 
-// 北側の敷地の境界は、建物（外形）の北の端からこれだけ北にあると置く [m]（敷地の境界のデータがないため）
+// 北側斜線を測る基準の線が、建物（外形）の北の端からどれだけ北にあるか [m]。
+// 建物ごとの値（tools/estimate_boundary.py：敷地の境界、北が道路なら道路の反対側）がデータにないときに使う既定の値
 export const BOUNDARY_SETBACK = 1.0;
 
 // 北側の境界から真北方向に d [m] 離れた所で、建ててよい高さ [m]
@@ -10,6 +11,15 @@ export function slantLimit(kind: number, d: number): number {
   if (kind === 1) return 5 + 0.6 * d;
   const a = kind === 3 ? 10 : 5;
   return d <= 8 ? a + 1.25 * d : a + 10 + 0.6 * (d - 8);
+}
+
+// 北側の道路の道路斜線（tools/zoning.py の road_slant_limit と同じ）。d＝建物の北の端から南へ [m]
+// 道路の反対側の境界線（建物を下げた分だけ外側とみなす）から測り、適用距離より遠い所には効かない。4m 未満の道は 4m とみなす
+export function roadSlantLimit(road: [number, number, number, number] | null | undefined, d: number): number {
+  if (!road || !(road[0] > 0)) return Infinity;
+  const [width, lot, slope, reach] = road;
+  const D = Math.max(width, 4) + 2 * lot + d;
+  return D <= reach ? slope * D : Infinity;
 }
 
 const M_PER_DEG_LAT = 110950;
@@ -39,13 +49,16 @@ export function slantSteps(
   nowHeight: number,
   maxHeight: number,
   step = 2,
+  setback = BOUNDARY_SETBACK,
+  road?: [number, number, number, number] | null, // 北側の道路の斜線：[道路の幅, 道路の境界まで, 傾き, 適用距離]
 ): { ring: [number, number][]; height: number }[] {
   const k = kind ?? 0;
   const north = Math.max(...footprint.map((p) => p[1]));
   const south = Math.min(...footprint.map((p) => p[1]));
   const depth = (north - south) * M_PER_DEG_LAT;
-  const heightAt = (d: number) => Math.round(Math.max(nowHeight, Math.min(maxHeight, slantLimit(k, d + BOUNDARY_SETBACK))) * 10) / 10;
-  if (!k || heightAt(0) >= maxHeight) return [{ ring: footprint, height: maxHeight }];
+  const heightAt = (d: number) =>
+    Math.round(Math.max(nowHeight, Math.min(maxHeight, slantLimit(k, d + setback), roadSlantLimit(road, d))) * 10) / 10;
+  if ((!k && !road) || heightAt(0) >= maxHeight) return [{ ring: footprint, height: maxHeight }];
   const bands: { from: number; to: number; height: number }[] = [];
   for (let d = 0; d < depth; d += step) {
     const to = Math.min(depth, d + step);

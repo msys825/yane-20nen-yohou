@@ -19,12 +19,13 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 from future_shade import BuildingIndex, hull_lonlat  # noqa: E402
 from plateau_tiles import tile_building_triangles  # noqa: E402
-from zoning import effective_max  # noqa: E402
+from zoning import effective_max, road_of, setback_of  # noqa: E402
 
 lod2_dir, index_path, max_path, out_path = sys.argv[1:5]
 lon, lat, radius = float(sys.argv[5]), float(sys.argv[6]), float(sys.argv[7])
 index = BuildingIndex(index_path, lod2_dir)
 maxh = json.load(open(max_path))
+SHADE = any(m and len(m) > 2 and m[2] and "日影" in m[2] for m in maxh)  # 日影規制で下げた高さの入った最大の高さJSON（tools/shade_regulation.py）か
 from pyproj import Transformer  # noqa: E402
 
 cx, cy = Transformer.from_crs(4326, 6677, always_xy=True).transform(lon, lat)
@@ -53,16 +54,20 @@ for tile, ks in by_tile.items():
         m = maxh[k][0]
         # 高度地区の斜線で切ったあとの、いちばん高い所（e）。斜線で切ると 3m 以上は高くできない建物は、数えない
         depth = (xy[:, 1].max() - xy[:, 1].min()) * 110950
-        e = round(float(effective_max(m, r.get("hd", 0), depth, r["h"])), 1)
+        sb = setback_of(k)
+        road = road_of(k, r)
+        e = round(float(effective_max(m, r.get("hd", 0), depth, r["h"], sb, road)), 1)
         if e < r["h"] + 3:
             continue
         added += area * (e + r["h"]) / 2 - area * r["h"]  # 斜めに切った形の体積は、おおよそ（今の高さと一番高い所の平均）
         fp = [[round(a, 6), round(b_, 6)] for a, b_ in fp]  # 約10cm の精度で十分（ファイルを小さくする）
-        buildings.append({"f": fp, "b": round(base, 1), "h": r["h"], "m": m, "k": r.get("hd", 0), "e": e})
+        buildings.append({"f": fp, "b": round(base, 1), "h": r["h"], "m": m, "k": r.get("hd", 0), "e": e, "s": round(sb, 1),
+                          **({"r": [round(road[0], 1), round(road[1], 1), road[2], road[3]]} if road else {})})
     print(tile, len(ks), flush=True)
 
 doc = {"center": [lon, lat], "radiusM": radius, "count": len(buildings), "candidates": len(near),
        "addedVolumeM3": round(added), "buildings": buildings,
-       "source": "国土交通省 Project PLATEAU（東京都練馬区 2025年度）建築物・都市計画決定情報。最大の高さは容積率・建ぺい率・用途地域・高度地区（最高限度と、北側からの斜線）から出した目安（道路斜線・隣地斜線・日影規制は含まない）"}
+       "source": "国土交通省 Project PLATEAU（東京都練馬区 2025年度）建築物・都市計画決定情報。最大の高さは容積率・建ぺい率・用途地域・高度地区（最高限度と、北側からの斜線）"
+                 + ("・前面道路の幅・北側の道路斜線・日影規制から出した目安（隣地斜線は含まない）" if SHADE else "から出した目安（道路斜線・隣地斜線・日影規制は含まない）")}
 json.dump(doc, open(out_path, "w"), ensure_ascii=False, separators=(",", ":"))
 print(len(buildings), "of", len(near), "buildings can grow; added volume m3", round(added))

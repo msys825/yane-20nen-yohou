@@ -75,6 +75,46 @@ FLOOR_HEIGHT = 3.0  # 1階あたりの高さ（m）
 BOUNDARY_SETBACK = 1.0  # 北側の敷地の境界は、建物（外形）の北の端からこれだけ北にあると置く [m]（敷地の境界のデータがないため）
 
 
+_SETBACKS = None
+_MAXH = None
+
+
+def setback_of(k: int) -> float:
+    """建物 k の北側斜線の基準線までの距離 [m]。SETBACK_FILE がなければ BOUNDARY_SETBACK"""
+    global _SETBACKS
+    if _SETBACKS is None:
+        _SETBACKS = load_setbacks()
+        if _SETBACKS is None:
+            _SETBACKS = False
+    return float(_SETBACKS[k]) if _SETBACKS is not False else BOUNDARY_SETBACK
+
+
+def override_max(k: int, h_max, why):
+    """環境変数 MAXH_FILE（tools/shade_regulation.py の出力など）があれば、建物 k の最大の高さと理由をそれで置き換える"""
+    global _MAXH
+    import os
+
+    f = os.environ.get("MAXH_FILE")
+    if not f:
+        return h_max, why
+    if _MAXH is None:
+        _MAXH = json.load(open(f))
+    m = _MAXH[k]
+    if m and m[0] is not None and len(m) > 2 and m[2] and ("日影" in m[2] or "前面道路" in m[2]):
+        return m[0], m[2]
+    return h_max, why
+
+
+def load_setbacks():
+    """環境変数 SETBACK_FILE（tools/estimate_boundary.py の出力）があれば、建物ごとの基準線までの距離の配列。なければ None"""
+    import os
+
+    import numpy as np
+
+    f = os.environ.get("SETBACK_FILE")
+    return np.array(json.load(open(f))["setback"], float) if f else None
+
+
 def slant_limit(kind, d):
     """北側の境界から真北方向に d [m] 離れた所で、建ててよい高さ [m]（地盤面から）。kind・d は数でも numpy の配列でもよい
     第1種：5 + 0.6d ／ 第2種：8m まで 5 + 1.25d、その先 15 + 0.6(d−8) ／ 第3種：8m まで 10 + 1.25d、その先 20 + 0.6(d−8)
@@ -88,11 +128,84 @@ def slant_limit(kind, d):
     return np.where(kind == 0, np.inf, lim)
 
 
-def effective_max(max_h, kind, depth, now_h=0.0):
-    """斜線で切ったあとの、いちばん高い所の高さ [m]。depth＝建物（外形）の南北の長さ [m]。今の高さより低くはしない"""
+# --- 道路斜線（北側の前面道路の反対側からの、斜めの高さ制限。建築基準法 56条1項1号・別表第3） ---
+# 北の家に落ちる影に効くのは、建物の北側にある道路の斜線なので、北側の道路だけを入れる（東・西・南の道路の斜線は入れない）
+def road_slant_params(zone: str | None, far) -> tuple[float, float]:
+    """(傾き, 適用距離 m)。住居系は 1.25、ほかは 1.5。適用距離は容積率で決まる（前面道路の反対側の境界線から測る）"""
+    zone = zone or ""
+    far = float(far or 0)
+    if "商業" in zone:
+        return 1.5, 20.0 if far <= 400 else 25.0 if far <= 600 else 30.0
+    slope = 1.25 if "住居" in zone else 1.5
+    return slope, 20.0 if far <= 200 else 25.0 if far <= 300 else 30.0 if far <= 400 else 35.0
+
+
+def road_slant_limit(dy, rw, lot, slope, reach):
+    """建物の北の端から南へ dy [m] の所で、北側の道路の斜線が許す高さ。rw＝道路の幅（0 は道路なし、4m 未満は 4m とみなす）、
+    lot＝建物の北の端から道路の境界まで（建物を下げた分、反対側の線も同じだけ外側とみなす緩和）"""
     import numpy as np
 
-    return np.maximum(now_h, np.minimum(max_h, slant_limit(kind, np.asarray(depth, float) + BOUNDARY_SETBACK)))
+    rw, dy = np.asarray(rw, float), np.asarray(dy, float)
+    D = np.maximum(rw, 4.0) + 2 * np.asarray(lot, float) + dy  # 反対側の境界線（緩和後）からの距離
+    return np.where((rw > 0) & (D <= reach), slope * D, np.inf)
+
+
+def envelope(kind, dy, setback, road=None):
+    """建物の北の端から南へ dy [m] の所で、高度地区の斜線と（あれば）北側の道路斜線が許す高さ。
+    road＝(道路の幅, 道路の境界まで, 傾き, 適用距離)。それぞれ数でも配列でもよい"""
+    import numpy as np
+
+    lim = slant_limit(kind, np.asarray(dy, float) + setback)
+    if road is not None:
+        lim = np.minimum(lim, road_slant_limit(dy, *road))
+    return lim
+
+
+_BND = None
+
+
+def road_of(k: int, row: dict):
+    """建物 k の北側の道路斜線のための値 (道路の幅, 道路の境界まで, 傾き, 適用距離)。SETBACK_FILE がなければ None"""
+    global _BND
+    import os
+
+    f = os.environ.get("SETBACK_FILE")
+    if not f:
+        return None
+    if _BND is None:
+        _BND = json.load(open(f))
+    if not _BND.get("roadw") or not _BND["road"][k]:
+        return None
+    return (_BND["roadw"][k], _BND["lot"][k], *road_slant_params(row.get("zone"), row.get("far")))
+
+
+def road_arrays(rows: list[dict]):
+    """全建物の (道路の幅, 道路の境界まで, 傾き, 適用距離) の配列。SETBACK_FILE がなければ道路なし"""
+    import numpy as np
+
+    n = len(rows)
+    rw, lot, slope, reach = np.zeros(n), np.zeros(n), np.ones(n), np.zeros(n)
+    for k, r in enumerate(rows):
+        x = road_of(k, r)
+        if x:
+            rw[k], lot[k], slope[k], reach[k] = x
+    return rw, lot, slope, reach
+
+
+def effective_max(max_h, kind, depth, now_h=0.0, setback=BOUNDARY_SETBACK, road=None):
+    """斜線で切ったあとの、いちばん高い所の高さ [m]。depth＝建物（外形）の南北の長さ [m]。今の高さより低くはしない
+    （高度地区の斜線も道路斜線も南ほど高いので、いちばん高い所は南の端）"""
+    import numpy as np
+
+    return np.maximum(now_h, np.minimum(max_h, envelope(kind, np.asarray(depth, float), setback, road)))
+
+
+# --- 前面道路の幅による容積率の制限（建築基準法 52条2項） ---
+def road_far(zone: str | None, width: float) -> float | None:
+    """前面道路の幅が 12m 未満のときの容積率の上限 [%]。住居系は幅×0.4、ほかは幅×0.6。4m 未満の道は 4m とみなす"""
+    if not width or width >= 12:
+        return None
+    return round(max(width, 4.0) * (40 if "住居" in (zone or "") else 60))
 
 
 def max_buildable_height(limits: dict, far: float | None = None, cov: float | None = None) -> tuple[float | None, str]:

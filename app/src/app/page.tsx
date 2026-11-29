@@ -706,7 +706,7 @@ function HousePanel(props: {
                       {azimuthLabel(v.bearing)} {Math.round(v.distance)}m
                     </td>
                     <td className="py-1 text-right">
-                      {v.nowHeight}m → <b>{v.maxHeight}m</b>
+                      {Math.round(v.nowHeight * 10) / 10}m → <b>{Math.round(v.maxHeight * 10) / 10}m</b>
                     </td>
                   </tr>
                 ))}
@@ -725,7 +725,7 @@ function HousePanel(props: {
             <p>南側の建物が、ルールでいちばん高い姿に建て替わった場合です。実際にそこまで建つとは限りません。</p>
             {h.volumes.some((v) => v.reason) && h.volumes.slice(0, 5).map((v, i) => v.reason && <p key={i}>{azimuthLabel(v.bearing)} {Math.round(v.distance)}m：{v.reason}</p>)}
             <p>
-              高さは、容積率・建ぺい率・用途地域・高度地区からの目安です。高度地区の「北側からの斜線」まで入れているので、北側ほど低い形になります。北側の境界は、建物の北の端から1m北と置いています（道路斜線・隣地斜線・日影規制・前面道路の幅は含みません）。
+              高さは、容積率（前面道路の幅による制限を含む）・建ぺい率・用途地域・高度地区・日影規制からの目安です。高度地区の「北側からの斜線」と、北側の道路の道路斜線まで入れているので、北側ほど低い形になります。日影規制は、冬至の日に周りへ落とす影の時間が練馬区の規制の時間を超えないよう、1階ずつ低くしています。北側の境界は、登記所備付地図のある所はその境界、ほかは建物の北の端から1m北と置き、北が道路なら道路の反対側から測っています。前面道路の幅は、東京都の土地利用現況調査の道路の区画から見積もっています（隣地斜線と、東・西・南の道路の道路斜線は含みません）。
             </p>
           </More>
         </section>
@@ -910,7 +910,7 @@ function PairPanel({ pair, stage, onReveal, onBack }: { pair: Diagnosis[]; stage
             <p>
               {risky.label}の南側：{rs?.zone}・容積率{rs?.floorAreaRate}%（{floors(top(rs))}まで）。{safe.label}の南側：{ss?.zone}・容積率{ss?.floorAreaRate}%（{maxText(ss)}）。
             </p>
-            <p>最大の高さは目安です（高度地区の北側からの斜線まで入れています。道路斜線・隣地斜線・日影規制は含みません）。実際にそこまで建つとは限りません。</p>
+            <p>最大の高さは目安です（前面道路の幅による容積率の制限、高度地区の北側からの斜線、北側の道路の道路斜線、日影規制まで入れています。隣地斜線は含みません）。実際にそこまで建つとは限りません。</p>
           </More>
         </>
       )}

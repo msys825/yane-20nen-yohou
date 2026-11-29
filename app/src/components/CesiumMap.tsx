@@ -23,8 +23,9 @@ export type FutureCity = {
   count: number; // ルール上、今より3m以上高く建て替えられる建物の数
   candidates: number; // 範囲の中の建物の数
   addedVolumeM3: number;
-  // f＝外形、b＝底の高さ、h＝今の高さ、m＝ルール上の最大の高さ、k＝高度地区の種類（斜線）、e＝斜線で切ったあとのいちばん高い所
-  buildings: { f: [number, number][]; b: number; h: number; m: number; k?: number; e?: number }[];
+  // f＝外形、b＝底の高さ、h＝今の高さ、m＝ルール上の最大の高さ、k＝高度地区の種類（斜線）、e＝斜線で切ったあとのいちばん高い所、
+  // s＝北側斜線を測る基準の線が、建物の北の端からどれだけ北にあるか（m）、r＝北側の道路の斜線 [道路の幅, 道路の境界まで, 傾き, 適用距離]
+  buildings: { f: [number, number][]; b: number; h: number; m: number; k?: number; e?: number; s?: number; r?: [number, number, number, number] }[];
 };
 
 // 選んだ家の南側で、ルール上高くなりうる建物（画面の一覧と AI への説明に使う）
@@ -236,7 +237,7 @@ export default function CesiumMap(props: Props) {
             .sort((a, b) => a.d - b.d);
           near0Base = near[0]?.b.b;
           drawFuture([]);
-          drawVolumes(near.map(({ b }) => ({ footprint: b.f, baseHeight: b.b, nowHeight: b.h, maxHeight: b.m, kind: b.k })));
+          drawVolumes(near.map(({ b }) => ({ footprint: b.f, baseHeight: b.b, nowHeight: b.h, maxHeight: b.m, kind: b.k, setback: b.s, road: b.r })));
           volumes = near.map(({ b, d, bearing }) => ({ bearing: Math.round(bearing), distance: Math.round(d * 10) / 10, nowHeight: b.h, maxHeight: b.e ?? b.m }));
         } else {
           drawFuture([]);
@@ -324,14 +325,24 @@ export default function CesiumMap(props: Props) {
     }
   }
 
-  function drawVolumes(volumes: { footprint: [number, number][]; baseHeight: number; nowHeight: number; maxHeight: number; kind?: number }[]) {
+  function drawVolumes(
+    volumes: {
+      footprint: [number, number][];
+      baseHeight: number;
+      nowHeight: number;
+      maxHeight: number;
+      kind?: number;
+      setback?: number;
+      road?: [number, number, number, number] | null;
+    }[],
+  ) {
     const viewer = viewerRef.current;
     const Cesium = cesiumRef.current;
     if (!viewer || !Cesium) return;
     if (showFutureRef.current) growStart.current = performance.now();
     // 高度地区の斜線で切った形にする：北から南へ、だんだん高くなる段に分けて描く
     const pieces = volumes.flatMap((vol) =>
-      slantSteps(vol.footprint, vol.kind, vol.nowHeight, vol.maxHeight).map((s) => ({ ...vol, footprint: s.ring, maxHeight: s.height })),
+      slantSteps(vol.footprint, vol.kind, vol.nowHeight, vol.maxHeight, 2, vol.setback, vol.road).map((s) => ({ ...vol, footprint: s.ring, maxHeight: s.height })),
     );
     for (const v of pieces) {
       // 今の高さから、ルール上の最大の高さまで伸びていく（伸びる様子で「建て替わりうる」ことを伝える）
@@ -565,7 +576,7 @@ export default function CesiumMap(props: Props) {
       const colorOf = (grow: number) => ramp[grow < 6 ? 0 : grow < 10 ? 1 : grow < 15 ? 2 : 3];
       // 高度地区の斜線で切った形（北から南へ高くなる段）。数が多いので、段は 4m ごとにする
       const instances = city.buildings.flatMap((b) =>
-        slantSteps(b.f, b.k, b.h, b.m, 4).map(
+        slantSteps(b.f, b.k, b.h, b.m, 4, b.s, b.r).map(
           (s) =>
             new Cesium.GeometryInstance({
               geometry: new Cesium.PolygonGeometry({

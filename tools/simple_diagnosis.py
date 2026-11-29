@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from plateau_tiles import tile_building_triangles  # noqa: E402
 from roof_from_pc import upward_triangles  # noqa: E402
 from solar_engine import KPY, load_weather, sun_position  # noqa: E402
-from zoning import BOUNDARY_SETBACK, effective_max, slant_limit  # noqa: E402
+from zoning import BOUNDARY_SETBACK, effective_max, envelope, load_setbacks, road_arrays  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 TILT, AZIMUTH, ALBEDO = 25.0, 180.0, 0.15
@@ -203,7 +203,8 @@ def one(k: int) -> tuple | None:
     else:
         # 斜線：北側の境界は、その建物（外形）の北の端から BOUNDARY_SETBACK だけ北と置く（敷地の境界のデータがないため）
         def sloped(p: np.ndarray, o: np.ndarray) -> np.ndarray:
-            lim = slant_limit(G["hd"][o], np.maximum(0.0, G["ymax"][o] + BOUNDARY_SETBACK - p[:, 1]))
+            road = tuple(a[o] for a in G["road"])  # 北側の道路の斜線（道路がない建物は効かない）
+            lim = envelope(G["hd"][o], np.maximum(0.0, G["ymax"][o] - p[:, 1]), G["setback"][o], road)
             # 今の建物より低くはならない（建て替えなければ、今の高さのまま残る）
             return base[o] + np.maximum(top[o] - base[o], np.minimum(G["maxh"][o], lim))
 
@@ -263,9 +264,13 @@ if __name__ == "__main__":
     np.minimum.at(ymin, geo["owner"], geo["pts"][:, 1])
     np.maximum.at(ymax, geo["owner"], geo["pts"][:, 1])
     hd = np.array([r.get("hd", 0) for r in rows])
+    setback = load_setbacks()
+    if setback is None:
+        setback = np.full(n, BOUNDARY_SETBACK)
+    road = road_arrays(rows)
     if SLANT:
         # 高くなりうる建物：斜線で切ったあとも、今より 3m 以上高くできるもの
-        grow = (effective_max(mh, hd, ymax - ymin, h) >= h + 3) & (h > 0) & np.isfinite(ymax)
+        grow = (effective_max(mh, hd, ymax - ymin, h, setback, road) >= h + 3) & (h > 0) & np.isfinite(ymax)
         print("growable buildings", int(grow.sum()), flush=True)
     in_pts, in_owner = [np.zeros((0, 2))], [np.zeros(0, int)]
     hulls: dict[int, np.ndarray] = {}
@@ -287,7 +292,7 @@ if __name__ == "__main__":
         cell_in[(int(px // 60), int(py // 60))].append(i)
     cell_in = {c: np.array(v) for c, v in cell_in.items()}
     print("slant", SLANT, "inner points", len(in_pts), flush=True)
-    g = {**geo, "cell_pts": cell_pts, "grow": grow, "maxh": mh, "ymin": ymin, "ymax": ymax, "hd": hd,
+    g = {**geo, "cell_pts": cell_pts, "grow": grow, "maxh": mh, "ymin": ymin, "ymax": ymax, "hd": hd, "setback": setback, "road": road,
          "in_pts": in_pts, "in_owner": in_owner, "cell_in": cell_in, "hulls": hulls, "rad": rad}
     lats = [r["lat"] for r in rows]
     lons = [r["lon"] for r in rows]
@@ -320,8 +325,11 @@ if __name__ == "__main__":
                                                   round(now_k), round(fut_k), nv]
     for key, d in shards.items():
         json.dump(d, open(out / f"{key}.json", "w"), separators=(",", ":"))
+    shade = any(m and len(m) > 2 and m[2] and "日影" in m[2] for m in maxh)  # tools/shade_regulation.py の出力か
     meta = {"method": "簡易診断：PLATEAU の建物の外形・高さだけで、周りの建物の影を計算（木の影・屋根の形は含まない）",
-            "future": ("南側の建物が、容積率・用途地域・高度地区（最高限度と、北側からの斜線）の範囲でいちばん大きく建て替わった場合。"
+            "future": ("南側の建物が、容積率（前面道路の幅による制限を含む）・用途地域・高度地区（最高限度と、北側からの斜線）・"
+                       "北側の道路の道路斜線・日影規制の範囲でいちばん大きく建て替わった場合。隣地斜線は含まない") if SLANT and shade else
+                      ("南側の建物が、容積率・用途地域・高度地区（最高限度と、北側からの斜線）の範囲でいちばん大きく建て替わった場合。"
                        "道路斜線・隣地斜線・日影規制は含まない") if SLANT else "南側の建物が、ルール上の最大の高さの箱の形まで建て替わった場合（斜線は含まない）",
             "kwPerRoofM2": KW_PER_ROOF_M2, "openFactor": OPEN_FACTOR, "eyeDrop": EYE_DROP, "tilt": TILT, "azimuth": AZIMUTH,
             "houses": len(res), "fields": ["kW", "今の年間kWh", "将来の年間kWh", "今の1kWあたりkWh", "将来の1kWあたりkWh", "南側で高くなりうる建物の数"]}
