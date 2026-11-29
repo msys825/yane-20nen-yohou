@@ -17,7 +17,7 @@ async function toBase64(blob: Blob): Promise<string> {
   return btoa(s);
 }
 
-// 公開版（Vercel）では、見積書の持ち込みを受け付けず、サンプルだけにする
+// 公開版（Vercel）では、見積書の持ち込みを受け付けない（ボタンは同じ見た目のまま、押してもファイル選びを開かない）
 const PUBLIC_DEMO = process.env.NEXT_PUBLIC_PUBLIC_DEMO === "1";
 
 export default function QuoteCheck({ gmlId, context }: Props) {
@@ -50,14 +50,13 @@ export default function QuoteCheck({ gmlId, context }: Props) {
     <div>
       <p className="text-sm text-neutral-600">AIが見積書を読み、この家の屋根と比べます</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        {!PUBLIC_DEMO && (
         <label className="cursor-pointer rounded bg-neutral-900 px-3 py-1.5 text-sm text-white">
           見積書を選ぶ
           <input
             type="file"
             accept={ACCEPTED.join(",")}
             className="hidden"
-            disabled={busy}
+            disabled={busy || PUBLIC_DEMO}
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) check(f, f.type);
@@ -65,19 +64,7 @@ export default function QuoteCheck({ gmlId, context }: Props) {
             }}
           />
         </label>
-        )}
-        <button
-          type="button"
-          disabled={busy}
-          className="rounded border border-neutral-300 px-3 py-1.5 text-sm disabled:opacity-40"
-          onClick={() => check(null, "image/png")}
-        >
-          サンプルで試す
-        </button>
       </div>
-      {PUBLIC_DEMO && (
-        <p className="mt-2 text-xs text-neutral-500">公開版はサンプルのみ（個人情報を守るため）</p>
-      )}
       {busy && <p className="mt-3 text-sm text-neutral-500">見積書を読んでいます…</p>}
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
       {reply && (
